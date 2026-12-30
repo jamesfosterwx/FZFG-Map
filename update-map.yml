@@ -1,0 +1,56 @@
+name: Update FZFG map
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # about every 15 min (UTC), off the top of the hour when GitHub is busiest
+    - cron: "41 15 1 * *"          # monthly keep-alive commit (see below)
+  workflow_dispatch:               # "Run workflow" button for a manual refresh
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.schedule != '41 15 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas requests
+      - run: python build_map.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # GitHub switches off scheduled workflows in public repos after 60 days with no
+  # repository activity. A tiny monthly commit keeps the schedule alive.
+  keepalive:
+    if: github.event.schedule == '41 15 1 * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          date -u +"%Y-%m-%dT%H:%MZ" > .keepalive
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .keepalive
+          git commit -m "keep-alive" && git push
