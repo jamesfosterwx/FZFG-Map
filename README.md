@@ -1,6 +1,6 @@
 # Freezing Fog & Freezing Precip Map: US & Canada
 
-**Live map: https://YOUR-USERNAME.github.io/YOUR-REPO/**
+**Live map: https://jamesfosterwx.github.io/FZFG-Map/**
 
 A live map of every ASOS/AWOS weather station in the lower 48 United States and Canada that has reported in the past hour. It highlights freezing fog, freezing rain and drizzle, confirmed ice accretion, and mist at below-freezing temperatures.
 
