@@ -109,8 +109,15 @@ def classify(df, now, lookback_min):
             cat = 0
         tok = str(last.metar).split()[0] if pd.notna(last.metar) and str(last.metar).strip() else ""
         icao = tok if len(tok) == 4 and tok.isalnum() and tok[-3:] == stn[-3:] else stn
+        ice_ms, ice_codes = None, ""
+        if cat == 3:
+            ir = recent[recent["ice"]].iloc[0]                      # newest report with FZFG + ice evidence
+            ice_ms = int(ir.valid.timestamp() * 1000)
+            codes = re.findall(r"(?:^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I1\d{3})(?=\s|=|$)", str(ir.metar))
+            ice_codes = " ".join(dict.fromkeys(codes)) or ("I1 trace" if str(ir.ice_accretion_1hr) == "T" else "")
         num = lambda v: None if pd.isna(pd.to_numeric(v, errors="coerce")) else float(v)
-        out.append(dict(id=icao, ca=bool(len(icao) == 4 and icao.startswith("C")), lat=round(last.lat, 3), lon=round(last.lon, 3), cat=cat,
+        out.append(dict(ice_ms=ice_ms, ice_codes=ice_codes, ice_t=(pd.Timestamp(ice_ms, unit="ms").strftime("%H:%MZ") if ice_ms else ""),
+                        id=icao, ca=bool(len(icao) == 4 and icao.startswith("C")), lat=round(last.lat, 3), lon=round(last.lon, 3), cat=cat,
                         age=int((now - last.valid).total_seconds() // 60),
                         t=num(last.tmpf), td=num(last.dwpf), vis=num(last.vsby), wind=num(last.sknt),
                         wx=str(last.wxcodes) if pd.notna(last.wxcodes) else "",
@@ -140,6 +147,8 @@ ASOS_TEMPLATE = r"""<!DOCTYPE html>
   #list .lt{font-weight:600;margin-bottom:4px}
   #list .it{cursor:pointer;padding:3px 5px;border-radius:5px;display:flex;gap:7px;align-items:center;font-variant-numeric:tabular-nums}
   #list .it:hover{background:#f1f4f7}
+  #list .it{flex-wrap:wrap}
+  .iceln{flex-basis:100%;margin-left:18px;color:#d62728;font-size:12px}
   .mut{color:#5b6573}
   .leaflet-popup-content code{font-size:12px;white-space:pre-wrap;word-break:break-word;display:block;margin-top:3px}
 </style></head><body>
@@ -156,7 +165,7 @@ ASOS_TEMPLATE = r"""<!DOCTYPE html>
   <div id="legend" class="box"></div>
   <div id="credit" class="box" style="left:272px;bottom:22px;padding:4px 8px;font-size:11px">
     Data: <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a> ·
-    borders: Natural Earth · updates about every 15 min</div>
+    borders &amp; lakes: Natural Earth · times in Central · updates about every 15 min</div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
@@ -172,6 +181,13 @@ const STN = __STN__;
     {name: 'FZFG + ice (I-group / ICG / FZDZ / FZRA)', col: '#d62728', r: 7},
     {name: 'No report in last ' + META.lookback + ' min', col: '#7f8a99', r: 3.2, hollow: true}];
   const DRAW_ORDER = [4, 0, 2, 1, 3];       // FZFG drawn on top
+  // all displayed times in US Central (CST/CDT switches automatically)
+  const _ct = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'});
+  const _ctNoZone = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+  const _ctDay = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric'});
+  const ct = ms => _ct.format(new Date(ms));
+  const ctShort = ms => _ctNoZone.format(new Date(ms));
+  const ctWindow = () => ctShort(META.builtMs - META.lookback * 60000) + ' – ' + ct(META.builtMs) + ', ' + _ctDay.format(new Date(META.builtMs));
 
   const map = L.map('map', {zoomSnap: 0.25, minZoom: 3, maxZoom: 12, attributionControl: false});
   map.fitBounds([[24.3, -128.0], [56.5, -56.0]]);
@@ -181,12 +197,17 @@ const STN = __STN__;
   map.getPane('land').style.pointerEvents = 'none';
   map.getPane('lines').style.pointerEvents = 'none';
   const cdn = 'https://cdn.jsdelivr.net/npm/';
+  map.createPane('lakes'); map.getPane('lakes').style.zIndex = 310;
+  map.getPane('lakes').style.pointerEvents = 'none';
   fetch(cdn + 'world-atlas@2/countries-50m.json').then(r => r.json()).then(w => {
-    L.geoJSON(topojson.feature(w, w.objects.land), {pane: 'land', interactive: false,
-      style: {stroke: false, fillColor: '#f6f6f3', fillOpacity: 1}}).addTo(map);
+    L.geoJSON(topojson.feature(w, w.objects.land), {pane: 'land', interactive: false,       // land + coastline
+      style: {color: '#6f7b88', weight: 0.8, opacity: 0.9, fillColor: '#f6f6f3', fillOpacity: 1}}).addTo(map);
     L.geoJSON(topojson.mesh(w, w.objects.countries, (a, b) => a !== b), {pane: 'lines', interactive: false,
       style: {color: '#2f3640', weight: 1.1, opacity: 0.9}}).addTo(map);
   }).catch(() => {});
+  // Great Lakes and other large lakes (Natural Earth, embedded at build time): water fill + shoreline
+  if (META.lakes) L.geoJSON(META.lakes, {pane: 'lakes', interactive: false,
+      style: {color: '#6f7b88', weight: 0.7, opacity: 0.9, fillColor: '#dbe5ee', fillOpacity: 1}}).addTo(map);
   // Canadian province / territory borders (Natural Earth, embedded at build time)
   if (META.provinces) L.geoJSON(META.provinces, {pane: 'lines', interactive: false,
       style: {color: '#4a5462', weight: 0.8, opacity: 0.85}}).addTo(map);
@@ -196,7 +217,7 @@ const STN = __STN__;
   }).catch(() => {});
 
   const age = () => Math.round((Date.now() - META.builtMs) / 60000);
-  const stamp = () => 'METARs ' + META.start + ' – ' + META.end + ' (last ' + META.lookback + ' min) · updated ' + age() + ' min ago';
+  const stamp = () => 'METARs ' + ctWindow() + ' (last ' + META.lookback + ' min) · updated ' + age() + ' min ago';
   $('when').textContent = stamp();
   setInterval(() => { if (!META.missing || !META.missing.length) $('when').textContent = stamp(); }, 60000);
   setTimeout(() => location.reload(), 10 * 60000);      // pick up the next scheduled update
@@ -207,12 +228,19 @@ const STN = __STN__;
   const groups = CAT.map(() => L.layerGroup());
   const marker = {};
   const f1 = x => x === null ? 'M' : Math.round(x);
+  // bold the ice codes (red) and FZFG (magenta) in the raw METAR text
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  function markIce(m) {
+    return esc(m).replace(/(^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I[136]\d{3}|[-+]?FZFG)(?=\s|=|$)/g, (all, sp, code) =>
+      sp + '<b style="color:' + (code.indexOf('FZFG') >= 0 ? META.fzColor : '#d62728') + '">' + code + '</b>');
+  }
   function popup(s) {
     let h = '<b>' + s.id + '</b> · ' + CAT[s.cat].name +
       '<br>' + f1(s.t) + '/' + f1(s.td) + '°F · vis ' + (s.vis === null ? 'M' : s.vis) + ' mi · ' +
       (s.wind === null ? 'M' : Math.round(s.wind)) + ' kt' + (s.wx ? ' · ' + s.wx : '') +
-      '<br><span class="mut">last report ' + s.age + ' min ago</span>';
-    s.metars.forEach(m => { h += '<code>' + m + '</code>'; });
+      '<br><span class="mut">last report ' + s.age + ' min ago</span>' +
+      (s.cat === 3 && s.ice_ms ? '<br><b style="color:#d62728">last ice report ' + ct(s.ice_ms) + '</b>' + (s.ice_codes ? ' (' + s.ice_codes + ')' : '') : '');
+    s.metars.forEach(m => { h += '<code>' + markIce(m) + '</code>'; });
     return h;
   }
   DRAW_ORDER.forEach(c => {
@@ -248,13 +276,17 @@ const STN = __STN__;
 
   // list of FZFG stations
   const fz = STN.filter(s => s.cat === 1 || s.cat === 2 || s.cat === 3)
-                .sort((a, b) => (b.cat === 3) - (a.cat === 3) || (a.cat === 2) - (b.cat === 2) || a.id.localeCompare(b.id));
+                .sort((a, b) => (b.cat === 3) - (a.cat === 3) || (b.ice_ms || 0) - (a.ice_ms || 0) ||
+                                (a.cat === 2) - (b.cat === 2) || a.id.localeCompare(b.id));
+  const ago = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min ago'; };
+  const iceLine = s => s.cat === 3 && s.ice_ms ? '<span class="iceln" data-ms="' + s.ice_ms + '">ice ' + ct(s.ice_ms) + ' · ' + ago(s.ice_ms) +
+                       (s.ice_codes ? ' · ' + s.ice_codes : '') + '</span>' : '';
   let lh = '<div class="lt">FZFG stations (' + fz.length + ')</div>';
   if (!fz.length) lh += '<div class="mut">No FZFG reported in the last ' + META.lookback + ' min.</div>';
   fz.forEach(s => {
     lh += '<div class="it" data-id="' + s.id + '"><span class="dot" style="background:' + CAT[s.cat].col + '"></span>' +
       '<b>' + s.id + '</b><span class="mut">' + f1(s.t) + '°F · ' + (s.vis === null ? 'M' : s.vis) + ' mi' +
-      (s.ca ? ' · CA' : '') + '</span></div>';
+      (s.ca ? ' · CA' : '') + '</span>' + (s.cat === 3 ? '<br>' + iceLine(s) : '') + '</div>';
   });
   $('list').innerHTML = lh;
   function goTo(id) {
@@ -266,6 +298,9 @@ const STN = __STN__;
     map.setView(m.getLatLng(), Math.max(map.getZoom(), 8)); m.openPopup(); return true;
   }
   $('list').querySelectorAll('.it').forEach(el => el.onclick = () => goTo(el.dataset.id));
+  setInterval(() => document.querySelectorAll('.iceln').forEach(el => {      // keep "N min ago" current
+    el.innerHTML = el.innerHTML.replace(/· [^·]*ago/, '· ' + ago(+el.dataset.ms));
+  }), 60000);
   $('find').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     let id = e.target.value.trim().toUpperCase();
@@ -279,6 +314,45 @@ const STN = __STN__;
 # ============================== BUILD + SHOW ==============================
 import os
 
+
+
+def natural_earth(name):
+    """Download a Natural Earth 1:50m GeoJSON layer (jsDelivr first, GitHub as backup)."""
+    urls = [f"https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/{name}.geojson",
+            f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/{name}.geojson"]
+    for u in urls:
+        try:
+            r = requests.get(u, timeout=60)
+            r.raise_for_status()
+            return r.json()
+        except Exception as ex:
+            print(f"   {name}: {u.split('/')[2]} failed ({type(ex).__name__})")
+    return None
+
+
+def north_america_lakes():
+    """Lake polygons over the map area (Great Lakes, Winnipeg, Great Salt Lake …), trimmed for size."""
+    gj = natural_earth("ne_50m_lakes")
+    if not gj:
+        print("WARNING: could not download lakes; Great Lakes will show as land")
+        return None
+    rnd = lambda c: [round(c[0], 3), round(c[1], 3)]
+    def rings(g):
+        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        return [[[rnd(c) for c in ring] for ring in poly] for poly in polys]
+    feats = []
+    for f in gj["features"]:
+        g = f.get("geometry")
+        if not g or g["type"] not in ("Polygon", "MultiPolygon"):
+            continue
+        polys = rings(g)
+        xs = [c[0] for p in polys for ring in p for c in ring]
+        ys = [c[1] for p in polys for ring in p for c in ring]
+        if max(xs) < -170 or min(xs) > -50 or max(ys) < 15 or min(ys) > 75:
+            continue                                             # outside North America
+        feats.append({"type": "Feature", "properties": {}, "geometry": {"type": "MultiPolygon", "coordinates": polys}})
+    print(f"   lakes: {len(feats)} polygons")
+    return {"type": "FeatureCollection", "features": feats} if feats else None
 
 def canada_province_lines():
     """Canadian province/territory boundary lines from Natural Earth (1:50m), trimmed for size."""
@@ -318,7 +392,8 @@ print(f"{len(stations)} stations ({n_ca} Canadian) · FZFG {cats.get(1,0)} · FZ
 meta = dict(start=f"{now - pd.Timedelta(minutes=LOOKBACK_MIN):%H:%M}Z", end=f"{now:%H:%M}Z {now:%d %b %Y}",
             built=f"{now:%H:%M}Z", builtMs=int(now.timestamp() * 1000), lookback=LOOKBACK_MIN, fzColor=HIGH_COLOR, showNoFz=SHOW_NO_FZFG,
             missing=df.attrs.get("missing", []),
-            provinces=canada_province_lines() if INCLUDE_CANADA else None)
+            provinces=canada_province_lines() if INCLUDE_CANADA else None,
+            lakes=north_america_lakes())
 html = ASOS_TEMPLATE.replace("__META__", json.dumps(meta)).replace("__STN__", json.dumps(stations))
 os.makedirs(os.path.dirname(OUTPUT_HTML), exist_ok=True)
 with open(OUTPUT_HTML, "w") as f:
