@@ -1,15 +1,16 @@
-"""Builds site/index.html: CONUS ASOS/AWOS freezing-fog map for the last hour.
+"""Builds site/index.html: US + Canada ASOS/AWOS freezing-fog map for the last hour.
 Run by the GitHub Actions workflow on a schedule; you can also run it locally: python build_map.py"""
 # ============================== SETTINGS ==============================
 LOOKBACK_MIN = 60          # a station is "reporting" if it has a METAR in the last this-many minutes
 STALE_HOURS = 3            # stations seen in the last 3 h but not in LOOKBACK_MIN are shown as "no recent report"
 SHOW_NO_FZFG = True        # start with the gray (no FZFG) stations visible
 HIGH_COLOR = "#ff1fb4"     # FZFG color, same as the model viewer
+INCLUDE_CANADA = True     # add Canadian AWOS / staffed stations (NAV CANADA, ECCC, DND)
 OUTPUT_HTML = "site/index.html"
 
 
 # ============================== FETCH + CLASSIFY METARs ==============================
-import io, json, time
+import io, json, re, time
 import numpy as np
 import pandas as pd
 import requests
@@ -17,10 +18,16 @@ import requests
 IEM_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
 CONUS_STATES = ("AL AZ AR CA CO CT DE DC FL GA ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ "
                 "NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY").split()
+# IEM names Canadian networks CA_<province>_ASOS (e.g. CA_AB_ASOS, CA_ON_ASOS, CA_NF_ASOS for Newfoundland & Labrador)
+CANADA_PROVINCES = "BC AB SK MB ON QC NB NS PE NF YT NT NU".split()
 
 
-def _fetch_iem(sts, ets, states):
-    params = [("network", ",".join(f"{s}_ASOS" for s in states)),
+def _networks(states, canada=False):
+    return ",".join((f"CA_{s}_ASOS" if canada else f"{s}_ASOS") for s in states)
+
+
+def _fetch_iem(sts, ets, states, canada=False):
+    params = [("network", _networks(states, canada)),
               ("sts", sts.strftime("%Y-%m-%dT%H:%MZ")), ("ets", ets.strftime("%Y-%m-%dT%H:%MZ")),
               ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "yes"), ("missing", "empty"),
               ("report_type", "3"), ("report_type", "4")]
@@ -32,30 +39,34 @@ def _fetch_iem(sts, ets, states):
             if r.status_code == 200:
                 return pd.read_csv(io.StringIO(r.text), dtype=str)
             last_err = f"HTTP {r.status_code}"          # 503 = server busy / rate limit
+            if 400 <= r.status_code < 500 and r.status_code != 429:
+                break                                 # bad request (e.g. unknown network): retrying won't help
         except requests.RequestException as ex:      # dropped connection, DNS hiccup, timeout
             last_err = type(ex).__name__
         time.sleep(3 * (attempt + 1))
-    raise RuntimeError(f"IEM request failed after 5 tries ({last_err})")
+    raise RuntimeError(f"IEM request failed ({last_err})")
 
 
 def fetch_recent(hours):
     now = pd.Timestamp.now(tz="UTC").tz_localize(None)
     sts = now - pd.Timedelta(hours=hours)
+    groups = [(CONUS_STATES[i:i + 8], False) for i in range(0, len(CONUS_STATES), 8)]
+    if INCLUDE_CANADA:
+        groups += [(CANADA_PROVINCES[i:i + 7], True) for i in range(0, len(CANADA_PROVINCES), 7)]
     parts, failed = [], []
-    for i in range(0, len(CONUS_STATES), 8):
-        chunk = CONUS_STATES[i:i + 8]
+    for chunk, ca in groups:
         try:
-            parts.append(_fetch_iem(sts, now + pd.Timedelta(minutes=5), chunk))
+            parts.append(_fetch_iem(sts, now + pd.Timedelta(minutes=5), chunk, ca))
         except Exception:
-            failed += chunk
+            failed += [(st, ca) for st in chunk]
         time.sleep(0.5)
     missing = []
-    for st in failed:                               # second chance, one state at a time
+    for st, ca in failed:                           # second chance, one state/province at a time
         try:
-            parts.append(_fetch_iem(sts, now + pd.Timedelta(minutes=5), [st]))
+            parts.append(_fetch_iem(sts, now + pd.Timedelta(minutes=5), [st], ca))
         except Exception as ex:
-            missing.append(st)
-            print(f"   could not get {st}: {ex}")
+            missing.append(("CA-" if ca else "") + st)
+            print(f"   could not get {('CA_' if ca else '') + st}: {ex}")
         time.sleep(0.5)
     if missing:
         print(f"WARNING: no data for {', '.join(missing)} — rerun this cell to try again")
@@ -72,12 +83,14 @@ def _is_snow(wx):
 
 def classify(df, now, lookback_min):
     """Per station: 0 reporting, no FZFG · 1 FZFG · 2 FZFG with snow only (likely misreport)
-    · 3 FZFG with ice evidence (I-group / FZDZ / FZRA) · 4 no report in the lookback window."""
+    · 3 FZFG with ice evidence (US I-group, Canadian ICG remark, FZDZ or FZRA) · 4 no report in the lookback window."""
     df = df.copy()
     wx = df["wxcodes"].fillna("")
     ice_amt = pd.to_numeric(df["ice_accretion_1hr"].fillna("").replace("T", "0.0001"), errors="coerce").fillna(0)
     df["fz"] = wx.str.contains("FZFG")
-    df["ice"] = df["fz"] & ((ice_amt > 0) | wx.str.contains("FZDZ|FZRA"))
+    rmk = df["metar"].fillna("").str.split(" RMK ", n=1).str[1].fillna("")
+    df["icg"] = rmk.str.contains(r"\bICG\b")       # Canadian AWOS icing remark: ICG / ICG INTMT / ICG PAST HR
+    df["ice"] = df["fz"] & ((ice_amt > 0) | df["icg"] | wx.str.contains("FZDZ|FZRA"))
     df["snow"] = wx.apply(_is_snow)
     cutoff = now - pd.Timedelta(minutes=lookback_min)
     out = []
@@ -97,7 +110,7 @@ def classify(df, now, lookback_min):
         tok = str(last.metar).split()[0] if pd.notna(last.metar) and str(last.metar).strip() else ""
         icao = tok if len(tok) == 4 and tok.isalnum() and tok[-3:] == stn[-3:] else stn
         num = lambda v: None if pd.isna(pd.to_numeric(v, errors="coerce")) else float(v)
-        out.append(dict(id=icao, lat=round(last.lat, 3), lon=round(last.lon, 3), cat=cat,
+        out.append(dict(id=icao, ca=bool(len(icao) == 4 and icao.startswith("C")), lat=round(last.lat, 3), lon=round(last.lon, 3), cat=cat,
                         age=int((now - last.valid).total_seconds() // 60),
                         t=num(last.tmpf), td=num(last.dwpf), vis=num(last.vsby), wind=num(last.sknt),
                         wx=str(last.wxcodes) if pd.notna(last.wxcodes) else "",
@@ -107,7 +120,7 @@ def classify(df, now, lookback_min):
 
 # ============================== VIEWER PAGE ==============================
 ASOS_TEMPLATE = r"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>ASOS/AWOS FZFG — last hour</title>
+<html><head><meta charset="utf-8"><title>ASOS/AWOS FZFG — US & Canada, last hour</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   html,body{margin:0;height:100%;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d2430}
@@ -133,7 +146,7 @@ ASOS_TEMPLATE = r"""<!DOCTYPE html>
 <div id="wrap">
   <div id="map"></div>
   <div id="top" class="box">
-    <b>ASOS/AWOS freezing fog</b>
+    <b>ASOS/AWOS freezing fog · US & Canada</b>
     <span id="when"></span>
     <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
       <input id="find" placeholder="Find KXXX"><span id="findmsg" class="mut"></span>
@@ -143,7 +156,7 @@ ASOS_TEMPLATE = r"""<!DOCTYPE html>
   <div id="legend" class="box"></div>
   <div id="credit" class="box" style="left:272px;bottom:22px;padding:4px 8px;font-size:11px">
     Data: <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a> ·
-    updates about every 15 min</div>
+    borders: Natural Earth · updates about every 15 min</div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
@@ -156,12 +169,12 @@ const STN = __STN__;
     {name: 'Reporting, no FZFG', col: '#7f8a99', r: 2.8},
     {name: 'FZFG', col: META.fzColor, r: 5.5},
     {name: 'FZFG + snow (likely misreport)', col: '#f2c200', r: 5.5},
-    {name: 'FZFG + ice (I-group / FZDZ / FZRA)', col: '#d62728', r: 7},
+    {name: 'FZFG + ice (I-group / ICG / FZDZ / FZRA)', col: '#d62728', r: 7},
     {name: 'No report in last ' + META.lookback + ' min', col: '#7f8a99', r: 3.2, hollow: true}];
   const DRAW_ORDER = [4, 0, 2, 1, 3];       // FZFG drawn on top
 
   const map = L.map('map', {zoomSnap: 0.25, minZoom: 3, maxZoom: 12, attributionControl: false});
-  map.fitBounds([[24.3, -125.0], [49.5, -66.8]]);
+  map.fitBounds([[24.3, -128.0], [56.5, -56.0]]);
   map.createPane('land');  map.getPane('land').style.zIndex = 300;
   map.createPane('lines'); map.getPane('lines').style.zIndex = 640;
   map.createPane('obs');   map.getPane('obs').style.zIndex = 660;
@@ -174,6 +187,9 @@ const STN = __STN__;
     L.geoJSON(topojson.mesh(w, w.objects.countries, (a, b) => a !== b), {pane: 'lines', interactive: false,
       style: {color: '#2f3640', weight: 1.1, opacity: 0.9}}).addTo(map);
   }).catch(() => {});
+  // Canadian province / territory borders (Natural Earth, embedded at build time)
+  if (META.provinces) L.geoJSON(META.provinces, {pane: 'lines', interactive: false,
+      style: {color: '#4a5462', weight: 0.8, opacity: 0.85}}).addTo(map);
   fetch(cdn + 'us-atlas@3/states-10m.json').then(r => r.json()).then(us => {
     L.geoJSON(topojson.mesh(us, us.objects.states, (a, b) => a !== b), {pane: 'lines', interactive: false,
       style: {color: '#4a5462', weight: 0.8, opacity: 0.85}}).addTo(map);
@@ -237,7 +253,8 @@ const STN = __STN__;
   if (!fz.length) lh += '<div class="mut">No FZFG reported in the last ' + META.lookback + ' min.</div>';
   fz.forEach(s => {
     lh += '<div class="it" data-id="' + s.id + '"><span class="dot" style="background:' + CAT[s.cat].col + '"></span>' +
-      '<b>' + s.id + '</b><span class="mut">' + f1(s.t) + '°F · ' + (s.vis === null ? 'M' : s.vis) + ' mi</span></div>';
+      '<b>' + s.id + '</b><span class="mut">' + f1(s.t) + '°F · ' + (s.vis === null ? 'M' : s.vis) + ' mi' +
+      (s.ca ? ' · CA' : '') + '</span></div>';
   });
   $('list').innerHTML = lh;
   function goTo(id) {
@@ -261,15 +278,47 @@ const STN = __STN__;
 
 # ============================== BUILD + SHOW ==============================
 import os
+
+
+def canada_province_lines():
+    """Canadian province/territory boundary lines from Natural Earth (1:50m), trimmed for size."""
+    urls = ["https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_admin_1_states_provinces_lines.geojson",
+            "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces_lines.geojson"]
+    for u in urls:
+        try:
+            r = requests.get(u, timeout=60)
+            r.raise_for_status()
+            gj = r.json()
+            break
+        except Exception as ex:
+            print(f"   province borders: {u.split('/')[2]} failed ({type(ex).__name__})")
+    else:
+        print("WARNING: could not download Canadian province borders; map will show country borders only")
+        return None
+    rnd = lambda c: [round(c[0], 3), round(c[1], 3)]
+    feats = []
+    for f in gj["features"]:
+        props = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+        if props.get("adm0_a3") != "CAN" and props.get("adm0_name") != "Canada":
+            continue
+        g = f["geometry"]
+        lines = g["coordinates"] if g["type"] == "MultiLineString" else [g["coordinates"]]
+        feats.append({"type": "Feature", "properties": {},
+                      "geometry": {"type": "MultiLineString", "coordinates": [[rnd(c) for c in ln] for ln in lines]}})
+    print(f"   province borders: {len(feats)} line features")
+    return {"type": "FeatureCollection", "features": feats} if feats else None
+
 print("Fetching METARs from the Iowa Environmental Mesonet…")
 df, now = fetch_recent(STALE_HOURS)
 stations = classify(df, now, LOOKBACK_MIN)
 cats = pd.Series([s["cat"] for s in stations]).value_counts().to_dict()
-print(f"{len(stations)} stations · FZFG {cats.get(1,0)} · FZFG+ice {cats.get(3,0)} · "
+n_ca = sum(s["ca"] for s in stations)
+print(f"{len(stations)} stations ({n_ca} Canadian) · FZFG {cats.get(1,0)} · FZFG+ice {cats.get(3,0)} · "
       f"FZFG+snow {cats.get(2,0)} · no recent report {cats.get(4,0)}")
 meta = dict(start=f"{now - pd.Timedelta(minutes=LOOKBACK_MIN):%H:%M}Z", end=f"{now:%H:%M}Z {now:%d %b %Y}",
             built=f"{now:%H:%M}Z", builtMs=int(now.timestamp() * 1000), lookback=LOOKBACK_MIN, fzColor=HIGH_COLOR, showNoFz=SHOW_NO_FZFG,
-            missing=df.attrs.get("missing", []))
+            missing=df.attrs.get("missing", []),
+            provinces=canada_province_lines() if INCLUDE_CANADA else None)
 html = ASOS_TEMPLATE.replace("__META__", json.dumps(meta)).replace("__STN__", json.dumps(stations))
 os.makedirs(os.path.dirname(OUTPUT_HTML), exist_ok=True)
 with open(OUTPUT_HTML, "w") as f:
