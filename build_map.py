@@ -89,8 +89,8 @@ def classify(df, now, lookback_min):
     """Per station, two classifications from the same METARs (any report in the lookback window counts):
     Freezing fog tab ("cat"): 0 reporting, no FZFG · 1 FZFG · 2 FZFG with snow only (likely misreport)
         · 3 FZFG with ice evidence (US I-group, Canadian ICG remark, FZDZ or FZRA) · 4 no recent report
-    Freezing precip & mist tab ("pc"): 0 none · 1 BR with T < 32 F · 2 FZRA / FZDZ / icing reported (I-group or ICG)
-        · 3 no recent report.  "iced" = ice accretion or ICG reported in the window (bold outline on the map)."""
+    Freezing precip & mist tab ("pc"): 0 none · 1 BR with T < 32 F · 2 FZRA / FZDZ (no ice reported)
+        · 3 ice confirmed (US I-group or Canadian ICG, with or without FZRA/FZDZ) · 4 no recent report."""
     df = df.copy()
     wx = df["wxcodes"].fillna("")
     ice_amt = pd.to_numeric(df["ice_accretion_1hr"].fillna("").replace("T", "0.0001"), errors="coerce").fillna(0)
@@ -130,18 +130,17 @@ def classify(df, now, lookback_min):
             ice_ms = int(ir.valid.timestamp() * 1000)
             codes = re.findall(r"(?:^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I1\d{3})(?=\s|=|$)", str(ir.metar))
             ice_codes = " ".join(dict.fromkeys(codes)) or ("I1 trace" if str(ir.ice_accretion_1hr) == "T" else "")
-        pc, pc_ms, pc_codes, pc_rank = (3 if not len(recent) else 0), None, "", 9
+        pc, pc_ms, pc_codes, pc_rank = (4 if not len(recent) else 0), None, "", 9
         iced = bool(len(recent) and recent["icing"].any())
-        red = (recent["fzra"] | recent["fzdz"] | recent["icing"]) if len(recent) else None
-        for code, mask in ((2, red), (1, recent["brc"] if len(recent) else None)):
+        masks = ((3, recent["icing"]), (2, recent["fzra"] | recent["fzdz"]), (1, recent["brc"])) if len(recent) else ()
+        for code, mask in masks:
             if mask is not None and mask.any():
                 pr = recent[mask].iloc[0]                           # newest report that meets this category
                 pc, pc_ms = code, int(pr.valid.timestamp() * 1000)
                 pc_codes = " ".join(dict.fromkeys(re.findall(PC_CODES, str(pr.metar))))
                 if str(pr.ice_accretion_1hr) == "T" and "I1" not in pc_codes:
                     pc_codes = (pc_codes + " I1 trace").strip()
-                # list order inside the red group: ice confirmed, then FZRA, then FZDZ
-                pc_rank = 0 if code == 1 else (0 if iced else 1 if recent["fzra"].any() else 2)
+                pc_rank = 1 if code == 2 and not recent["fzra"].any() else 0       # FZRA listed before FZDZ
                 break
         amt = float(recent["amt"].max()) if len(recent) else 0.0
         ice_in = None if amt <= 0 else ("T" if amt < 0.001 else round(amt, 2))   # 1-h accretion, inches
@@ -248,14 +247,13 @@ const STN = __STN__;
       cats: [
         {name: 'Reporting, none of these', col: '#7f8a99', r: 2.8, base: true},
         {name: 'BR, temperature below 32°F', col: '#7b3fbf', r: 5},
-        {name: 'FZRA / FZDZ / icing reported', col: '#d62728', r: 6.5},
+        {name: 'FZRA / FZDZ', col: '#d62728', r: 6.5},
+        {name: 'Ice confirmed (I-group / ICG)', col: '#d62728', r: 6.5, out: true},
         {name: NOREP, col: '#7f8a99', r: 3.2, hollow: true}],
-      draw: [3, 0, 1, 2], legendOrder: [2, 1, 0, 3], listCats: [2, 1],
-      timeOf: s => s.pc_ms, codesOf: s => s.pc_codes, subLineCats: [2, 1], subLabel: '',
-      subRank: s => s.pc_rank, popLabel: s => s.pc === 2 ? 'freezing precip / icing' : 'BR below 32°F',
-      outlined: s => s.pc === 2 && s.iced,
-      note: () => '<div class="row mut" style="font-size:12px"><span class="dot out" style="background:#d62728"></span>bold outline = ice accretion / ICG reported (' +
-                  STN.filter(s => s.pc === 2 && s.iced).length + ')</div>'},
+      draw: [4, 0, 1, 2, 3], legendOrder: [3, 2, 1, 0, 4], listCats: [3, 2, 1],
+      timeOf: s => s.pc_ms, codesOf: s => s.pc_codes, subLineCats: [3, 2, 1], subLabel: '',
+      subRank: s => s.pc_rank, popLabel: s => ['', 'BR below 32°F', 'FZRA / FZDZ', 'ice'][s.pc],
+      outlined: s => s.pc === 3},
   };
 
   // ---------- base map: land + coastline, lakes, borders ----------
@@ -343,7 +341,7 @@ const STN = __STN__;
     V.legendOrder.forEach(c => {
       const k = V.cats[c], on = k.hollow ? false : (k.base ? META.showNoFz : true);
       lg += '<label class="row"><input type="checkbox" data-c="' + c + '"' + (on ? ' checked' : '') + '>' +
-        (k.hollow ? '<span class="ring"></span>' : '<span class="dot" style="background:' + k.col + '"></span>') +
+        (k.hollow ? '<span class="ring"></span>' : '<span class="dot' + (k.out ? ' out' : '') + '" style="background:' + k.col + '"></span>') +
         k.name + '<span class="n">' + counts[c] + '</span></label>';
     });
     $('legend').innerHTML = lg + (V.note ? V.note() : '');
@@ -480,11 +478,10 @@ df, now = fetch_recent(STALE_HOURS)
 stations = classify(df, now, LOOKBACK_MIN)
 cats = pd.Series([s["cat"] for s in stations]).value_counts().to_dict()
 pcs = pd.Series([s["pc"] for s in stations]).value_counts().to_dict()
-n_iced = sum(1 for s in stations if s["pc"] == 2 and s["iced"])
 n_ca = sum(s["ca"] for s in stations)
 print(f"{len(stations)} stations ({n_ca} Canadian) · FZFG {cats.get(1,0)} · FZFG+ice {cats.get(3,0)} · "
       f"FZFG+snow {cats.get(2,0)} · no recent report {cats.get(4,0)}")
-print(f"Freezing precip & mist: FZRA/FZDZ/icing {pcs.get(2,0)} ({n_iced} with ice reported) · BR < 32F {pcs.get(1,0)}")
+print(f"Freezing precip & mist: ice confirmed {pcs.get(3,0)} · FZRA/FZDZ {pcs.get(2,0)} · BR < 32F {pcs.get(1,0)}")
 meta = dict(start=f"{now - pd.Timedelta(minutes=LOOKBACK_MIN):%H:%M}Z", end=f"{now:%H:%M}Z {now:%d %b %Y}",
             built=f"{now:%H:%M}Z", builtMs=int(now.timestamp() * 1000), lookback=LOOKBACK_MIN, fzColor=HIGH_COLOR, showNoFz=SHOW_NO_FZFG,
             missing=df.attrs.get("missing", []),
