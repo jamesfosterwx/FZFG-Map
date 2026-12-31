@@ -1,23 +1,75 @@
-# ASOS/AWOS freezing fog map (last hour)
+# Freezing Fog & Freezing Precip Map: US & Canada
 
-This repository builds a public map of every CONUS ASOS/AWOS station that sent a METAR in the past hour. Each station is colored by FZFG status:
+**Live map: https://YOUR-USERNAME.github.io/YOUR-REPO/**
 
-* **Magenta:** FZFG.
-* **Red:** FZFG with ice evidence (an ice accretion group, FZDZ or FZRA).
-* **Yellow:** FZFG only together with snow, which is likely an ASOS misreport.
-* **Gray:** reporting, no FZFG.
-* **Hollow ring:** no report in the past 60 minutes.
+A live map of every ASOS/AWOS weather station in the lower 48 United States and Canada that has reported in the past hour. It highlights freezing fog, freezing rain and drizzle, confirmed ice accretion, and mist at below-freezing temperatures.
 
-GitHub Actions rebuilds the map about every 15 minutes, and GitHub Pages hosts it for free. Data comes from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/).
+The map updates about every 15 minutes. If you leave the page open, it reloads itself every 10 minutes.
 
-## Setup (one time, about 5 minutes)
-1. Create a **public** repository on GitHub, for example `fzfg-map`.
-2. Upload every file in this folder, keeping the `.github/workflows/update-map.yml` path.
-3. In the repository, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-4. Go to **Actions**, choose **Update FZFG map**, then **Run workflow** to build the map for the first time.
-5. Your map will be at `https://<your-username>.github.io/<repo-name>/`.
+---
 
-## Notes
-* **Timing:** GitHub can run scheduled jobs late during busy periods, so some updates may be 20–30 minutes apart. Visitors' pages reload on their own every 10 minutes. The header shows how old the data is.
-* **Manual refresh:** go to **Actions → Update FZFG map → Run workflow**.
-* **Settings:** change `LOOKBACK_MIN`, `STALE_HOURS` and the colors at the top of `build_map.py`.
+## The two tabs
+
+Switch tabs with the buttons at the top of the map. You can also link straight to a tab:
+- Freezing fog: `…/#fog`
+- Freezing precip & mist: `…/#precip`
+
+### Freezing fog
+| Dot | Meaning |
+|---|---|
+| 🔴 **Red** | FZFG **with ice evidence**: an ice accretion group, a Canadian ICG remark, FZDZ or FZRA |
+| 🟣 **Magenta** | FZFG (freezing fog) |
+| 🟡 **Yellow** | FZFG reported only together with snow. This is often an automated misreport, because snow can reduce visibility the same way fog does. |
+| ⚪ **Gray** | Reporting, no FZFG |
+
+### Freezing precip & mist
+| Dot | Meaning |
+|---|---|
+| 🔴 **Bold red** (bigger, dark outline) | **Ice confirmed**: the station's ice sensor reported accretion (US I-group) or icing (Canadian ICG), with or without FZRA/FZDZ |
+| 🔴 **Red** | FZRA or FZDZ reported, but no ice confirmed yet |
+| 🟣 **Purple** | BR (mist) with the temperature below 32°F |
+| ⚪ **Gray** | Reporting, none of these |
+
+**On both tabs**, a hollow ring means the station has reported in the past 3 hours but not in the past 60 minutes. This layer is off by default; turn it on in the legend.
+
+A station counts in a category if **any** of its reports in the past hour qualifies, so specials between hourly reports are included. When several apply, the most significant one is shown.
+
+---
+
+## How to use the map
+- **Zoom and pan** with the mouse wheel, pinch or drag.
+- **Click a dot** to see the station's latest temperature, dewpoint, visibility and wind, plus **every METAR it sent in the past hour**. Key codes are bolded in the dot colors: ice codes in red, FZFG in magenta, BR in purple.
+- **The list on the left** shows the stations that matter most first, with ice confirmed at the top. Each entry shows when the condition was last reported, how long ago, the codes, and any 1-hour ice accretion amount. Click a station to zoom to it.
+- **The Find box** (top right): type a station ID such as `KDSM`, `DSM` or `CYEG` and press Enter.
+- **The legend checkboxes** (bottom right) turn each category on or off. The number beside each one is how many stations are in it right now.
+- **All times are US Central** (CST/CDT). The raw METAR lines keep their original Z (UTC) times.
+
+---
+
+## Good to know
+- **Ice codes differ by country.**
+  - **US ASOS** reports measured ice accretion as I-groups: `I1003` means 0.03 in in the past hour, and I3/I6 groups cover the past 3 and 6 hours. These come from a sensor designed for freezing rain, so light rime from fog may not register.
+  - **Canadian AWOS** reports icing as remarks: `ICG` (icing now), `ICG INTMT` (intermittent) or `ICG PAST HR` (in the past hour). These show that ice is forming but give no amount. They can be triggered by fog or mist with no precipitation.
+- **How ASOS reports FZFG:** visibility under 5/8 mile, temperature below 32°F and a small dewpoint spread. Heavy snow can meet those rules too, which is why FZFG with snow is shown separately in yellow.
+- **Automated stations have limits.** US ASOS can't identify freezing drizzle, so it may report it as FZRA or not at all. Canadian AWOS reports drizzle as rain. That's why FZRA and FZDZ share one color.
+- **Stations missing from the map:** if a state or province fails to download, the header lists it in red, and the next update usually fills it in.
+
+---
+
+## Disclaimer
+This map is for **situational awareness only**. It is not an official product, and it can be delayed, incomplete or wrong if a station or data feed has problems. For aviation, road or safety decisions, use official sources such as your national weather service, aviation weather briefings, and NAV CANADA / Environment and Climate Change Canada.
+
+## Data sources
+- **Station observations (METARs):** [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/), Iowa State University
+- **Borders, coastlines and lakes:** [Natural Earth](https://www.naturalearthdata.com/) (public domain), with US states from [us-atlas](https://github.com/topojson/us-atlas) and countries from [world-atlas](https://github.com/topojson/world-atlas)
+- **Map display:** [Leaflet](https://leafletjs.com/)
+
+---
+
+<details>
+<summary><b>For the maintainer</b></summary>
+
+- `build_map.py` downloads the METARs and borders and writes the page. Settings are at the top: lookback window, Canada on/off, colors.
+- `.github/workflows/update-map.yml` rebuilds and publishes the page through GitHub Actions and GitHub Pages. It runs on a schedule, when triggered by cron-job.org every 15 minutes, or from **Actions → Update FZFG map → Run workflow**.
+- **If the map stops updating:** check the **Actions** tab for a red X, and cron-job.org's **History** for errors. A 401 means the GitHub token expired: regenerate it and paste it after `Bearer ` in the cron-job.org Authorization header.
+</details>
