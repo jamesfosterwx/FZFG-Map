@@ -235,19 +235,19 @@ const STN = __STN__;
       cats: [
         {name: 'Reporting, no FZFG', col: '#7f8a99', r: 2.8, base: true},
         {name: 'FZFG', col: META.fzColor, r: 5.5},
-        {name: 'FZFG + snow (likely misreport)', col: '#f2c200', r: 5.5},
-        {name: 'FZFG + ice (I-group / ICG / FZDZ / FZRA)', col: '#d62728', r: 7},
+        {name: 'FZFG + snow (likely misreport)', col: '#f2c200', txt: '#a67c00', r: 5.5},
+        {name: 'FZFG + ice (I-group / ICG / FZDZ / FZRA)', col: '#d62728', r: 6.5, out: true},
         {name: NOREP, col: '#7f8a99', r: 3.2, hollow: true}],
       draw: [4, 0, 2, 1, 3], legendOrder: [1, 3, 2, 0, 4], listCats: [3, 1, 2],
       timeOf: s => s.ice_ms, codesOf: s => s.ice_codes, subLineCats: [3], subLabel: 'ice',
-      subRank: s => 0, outlined: s => false, popLabel: s => 'ice'},
+      subRank: s => 0, outlined: s => s.cat === 3, popLabel: s => 'ice'},
     pcp: {
       label: 'Freezing precip & mist', field: 'pc', listTitle: 'Freezing precip / icing / cold BR',
       empty: 'No FZRA, FZDZ, icing or BR below 32°F in the last ' + META.lookback + ' min.',
       cats: [
         {name: 'Reporting, none of these', col: '#7f8a99', r: 2.8, base: true},
-        {name: 'BR, temperature below 32°F', col: '#7b3fbf', r: 5},
-        {name: 'FZRA / FZDZ', col: '#d62728', r: 6.5},
+        {name: 'BR, temperature below 32°F', col: '#f2c200', txt: '#a67c00', r: 5},
+        {name: 'FZRA / FZDZ', col: META.fzColor, r: 6},
         {name: 'Ice confirmed (I-group / ICG)', col: '#d62728', r: 6.5, out: true},
         {name: NOREP, col: '#7f8a99', r: 3.2, hollow: true}],
       draw: [4, 0, 1, 2, 3], legendOrder: [3, 2, 1, 0, 4], listCats: [3, 2, 1],
@@ -290,7 +290,7 @@ const STN = __STN__;
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   function markCodes(m) {
     return esc(m).replace(/(^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I[136]\d{3}|[-+]?FZFG|BR)(?=\s|=|$)/g, (all, sp, code) => {
-      const col = code.indexOf('FZFG') >= 0 ? META.fzColor : code === 'BR' ? '#7b3fbf' : '#d62728';   // same as the dots
+      const col = code === 'BR' ? '#a67c00' : /FZ(FG|RA|DZ)/.test(code) ? META.fzColor : '#d62728';   // same as the dots
       return sp + '<b style="color:' + col + '">' + code + '</b>';
     });
   }
@@ -302,7 +302,7 @@ const STN = __STN__;
       (s.wind === null ? 'M' : Math.round(s.wind)) + ' kt' + (s.wx ? ' · ' + s.wx : '') +
       '<br><span class="mut">last report ' + s.age + ' min ago</span>';
     if (t && V.subLineCats.indexOf(s[V.field]) >= 0)
-      h += '<br><b style="color:' + k.col + '">last ' + V.popLabel(s) + ' report ' + ct(t) + '</b>' +
+      h += '<br><b style="color:' + (k.txt || k.col) + '">last ' + V.popLabel(s) + ' report ' + ct(t) + '</b>' +
            (V.codesOf(s) ? ' (' + V.codesOf(s) + ')' : '');
     if (s.ice_in !== null) h += '<br>ice accretion past hour: <b>' + accr(s) + '</b>';
     s.metars.forEach(m => { h += '<code>' + markCodes(m) + '</code>'; });
@@ -358,7 +358,7 @@ const STN = __STN__;
       const c = s[F], k = V.cats[c], t = V.timeOf(s), out = V.outlined(s);
       let sub = '';
       if (t && V.subLineCats.indexOf(c) >= 0)
-        sub = '<span class="subln" style="color:' + k.col + '" data-ms="' + t + '">' + (V.subLabel ? V.subLabel + ' ' : '') +
+        sub = '<span class="subln" style="color:' + (k.txt || k.col) + '" data-ms="' + t + '">' + (V.subLabel ? V.subLabel + ' ' : '') +
               ct(t) + ' · ' + ago(t) + (V.codesOf(s) ? ' · ' + V.codesOf(s) : '') +
               (view === 'pcp' && s.ice_in !== null ? ' · ice ' + accr(s) : '') + '</span>';
       lh += '<div class="it" data-id="' + s.id + '"><span class="dot' + (out ? ' out' : '') + '" style="background:' + k.col + '"></span>' +

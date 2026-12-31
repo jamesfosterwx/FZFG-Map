@@ -1,6 +1,6 @@
 # Freezing Fog & Freezing Precip Map: US & Canada
 
-**Live map: https://jamesfosterwx.github.io/FZFG-Map/**
+**Live map: https://YOUR-USERNAME.github.io/YOUR-REPO/**
 
 A live map of every ASOS/AWOS weather station in the lower 48 United States and Canada that has reported in the past hour. It highlights freezing fog, freezing rain and drizzle, confirmed ice accretion, and mist at below-freezing temperatures.
 
@@ -17,7 +17,7 @@ Switch tabs with the buttons at the top of the map. You can also link straight t
 ### Freezing fog
 | Dot | Meaning |
 |---|---|
-| 🔴 **Red** | FZFG **with ice evidence**: an ice accretion group, a Canadian ICG remark, FZDZ or FZRA |
+| 🔴 **Bold red** (bigger, dark outline) | FZFG **with ice evidence**: an ice accretion group, a Canadian ICG remark, FZDZ or FZRA |
 | 🟣 **Magenta** | FZFG (freezing fog) |
 | 🟡 **Yellow** | FZFG reported only together with snow. This is often an automated misreport, because snow can reduce visibility the same way fog does. |
 | ⚪ **Gray** | Reporting, no FZFG |
@@ -26,8 +26,8 @@ Switch tabs with the buttons at the top of the map. You can also link straight t
 | Dot | Meaning |
 |---|---|
 | 🔴 **Bold red** (bigger, dark outline) | **Ice confirmed**: the station's ice sensor reported accretion (US I-group) or icing (Canadian ICG), with or without FZRA/FZDZ |
-| 🔴 **Red** | FZRA or FZDZ reported, but no ice confirmed yet |
-| 🟣 **Purple** | BR (mist) with the temperature below 32°F |
+| 🟣 **Magenta** | FZRA or FZDZ reported, but no ice confirmed yet |
+| 🟡 **Yellow** | BR (mist) with the temperature below 32°F |
 | ⚪ **Gray** | Reporting, none of these |
 
 **On both tabs**, a hollow ring means the station has reported in the past 3 hours but not in the past 60 minutes. This layer is off by default; turn it on in the legend.
@@ -38,7 +38,7 @@ A station counts in a category if **any** of its reports in the past hour qualif
 
 ## How to use the map
 - **Zoom and pan** with the mouse wheel, pinch or drag.
-- **Click a dot** to see the station's latest temperature, dewpoint, visibility and wind, plus **every METAR it sent in the past hour**. Key codes are bolded in the dot colors: ice codes in red, FZFG in magenta, BR in purple.
+- **Click a dot** to see the station's latest temperature, dewpoint, visibility and wind, plus **every METAR it sent in the past hour**. Key codes are bolded in the dot colors: ice accretion groups and ICG in red, FZFG, FZRA and FZDZ in magenta, BR in dark gold.
 - **The list on the left** shows the stations that matter most first, with ice confirmed at the top. Each entry shows when the condition was last reported, how long ago, the codes, and any 1-hour ice accretion amount. Click a station to zoom to it.
 - **The Find box** (top right): type a station ID such as `KDSM`, `DSM` or `CYEG` and press Enter.
 - **The legend checkboxes** (bottom right) turn each category on or off. The number beside each one is how many stations are in it right now.
