@@ -82,21 +82,24 @@ def _is_snow(wx):
     return any("SN" in tok for tok in str(wx).split())          # SN, -SN, +SN, BLSN, SHSN …
 
 
-PC_CODES = r"(?:^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I[136]\d{3}|BR)(?=\s|=|$)"
+# Canadian icing remarks: ICG (older AWOS wording), ICE (MANOBS standard since Dec 2021; "ICE FOG/CRYSTALS/PELLETS"
+# are not icing), each optionally INTMT / PAST HR, and FROIN (frost on the ice accretion indicator).
+ICE_RMK = r"ICG(?: INTMT| PAST HR)?|ICE(?!\s+(?:CRYSTALS|FOG|PELLETS|PLTS)\b)(?: INTMT| PAST HR)?|FROIN"
+PC_CODES = r"(?:^|\s)([-+]?FZ(?:RA|DZ)|" + ICE_RMK + r"|I[136]\d{3}|BR)(?=\s|=|$)"
 
 
 def classify(df, now, lookback_min):
     """Per station, two classifications from the same METARs (any report in the lookback window counts):
     Freezing fog tab ("cat"): 0 reporting, no FZFG · 1 FZFG · 2 FZFG with snow only (likely misreport)
-        · 3 FZFG with ice evidence (US I-group, Canadian ICG remark, FZDZ or FZRA) · 4 no recent report
+        · 3 FZFG with ice evidence (US I-group, Canadian ICG/ICE/FROIN remark, FZDZ or FZRA) · 4 no recent report
     Freezing precip & mist tab ("pc"): 0 none · 1 BR with T < 32 F · 2 FZRA / FZDZ (no ice reported)
-        · 3 ice confirmed (US I-group or Canadian ICG, with or without FZRA/FZDZ) · 4 no recent report."""
+        · 3 ice confirmed (US I-group or Canadian ICG/ICE/FROIN remark, with or without FZRA/FZDZ) · 4 no recent report."""
     df = df.copy()
     wx = df["wxcodes"].fillna("")
     ice_amt = pd.to_numeric(df["ice_accretion_1hr"].fillna("").replace("T", "0.0001"), errors="coerce").fillna(0)
     df["fz"] = wx.str.contains("FZFG")
     rmk = df["metar"].fillna("").str.split(" RMK ", n=1).str[1].fillna("")
-    df["icg"] = rmk.str.contains(r"\bICG\b")       # Canadian AWOS icing remark: ICG / ICG INTMT / ICG PAST HR
+    df["icg"] = rmk.str.contains(r"(?:^|\s)(?:" + ICE_RMK + r")(?=\s|=|$)")     # Canadian icing remarks (see ICE_RMK)
     df["ice"] = df["fz"] & ((ice_amt > 0) | df["icg"] | wx.str.contains("FZDZ|FZRA"))
     df["snow"] = wx.apply(_is_snow)
     # ---- freezing precip & mist ----
@@ -128,7 +131,7 @@ def classify(df, now, lookback_min):
         if cat == 3:
             ir = recent[recent["ice"]].iloc[0]                      # newest report with FZFG + ice evidence
             ice_ms = int(ir.valid.timestamp() * 1000)
-            codes = re.findall(r"(?:^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I1\d{3})(?=\s|=|$)", str(ir.metar))
+            codes = re.findall(r"(?:^|\s)([-+]?FZ(?:RA|DZ)|" + ICE_RMK + r"|I1\d{3})(?=\s|=|$)", str(ir.metar))
             ice_codes = " ".join(dict.fromkeys(codes)) or ("I1 trace" if str(ir.ice_accretion_1hr) == "T" else "")
         pc, pc_ms, pc_codes, pc_rank = (4 if not len(recent) else 0), None, "", 9
         iced = bool(len(recent) and recent["icing"].any())
@@ -236,7 +239,7 @@ const STN = __STN__;
         {name: 'Reporting, no FZFG', col: '#7f8a99', r: 2.8, base: true},
         {name: 'FZFG', col: META.fzColor, r: 5.5},
         {name: 'FZFG + snow (likely misreport)', col: '#f2c200', txt: '#a67c00', r: 5.5},
-        {name: 'FZFG + ice (I-group / ICG / FZDZ / FZRA)', col: '#d62728', r: 6.5, out: true},
+        {name: 'FZFG + ice (I-group / ICE / ICG / FROIN / FZDZ / FZRA)', col: '#d62728', r: 6.5, out: true},
         {name: NOREP, col: '#7f8a99', r: 3.2, hollow: true}],
       draw: [4, 0, 2, 1, 3], legendOrder: [1, 3, 2, 0, 4], listCats: [3, 1, 2],
       timeOf: s => s.ice_ms, codesOf: s => s.ice_codes, subLineCats: [3], subLabel: 'ice',
@@ -248,7 +251,7 @@ const STN = __STN__;
         {name: 'Reporting, none of these', col: '#7f8a99', r: 2.8, base: true},
         {name: 'BR, temperature below 32°F', col: '#f2c200', txt: '#a67c00', r: 5},
         {name: 'FZRA / FZDZ', col: META.fzColor, r: 6},
-        {name: 'Ice confirmed (I-group / ICG)', col: '#d62728', r: 6.5, out: true},
+        {name: 'Ice confirmed (I-group / ICE / ICG / FROIN)', col: '#d62728', r: 6.5, out: true},
         {name: NOREP, col: '#7f8a99', r: 3.2, hollow: true}],
       draw: [4, 0, 1, 2, 3], legendOrder: [3, 2, 1, 0, 4], listCats: [3, 2, 1],
       timeOf: s => s.pc_ms, codesOf: s => s.pc_codes, subLineCats: [3, 2, 1], subLabel: '',
@@ -289,7 +292,7 @@ const STN = __STN__;
   // ---------- popup: raw METARs with codes highlighted ----------
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   function markCodes(m) {
-    return esc(m).replace(/(^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|I[136]\d{3}|[-+]?FZFG|BR)(?=\s|=|$)/g, (all, sp, code) => {
+    return esc(m).replace(/(^|\s)([-+]?FZ(?:RA|DZ)|ICG(?: INTMT| PAST HR)?|ICE(?!\s+(?:CRYSTALS|FOG|PELLETS|PLTS)\b)(?: INTMT| PAST HR)?|FROIN|I[136]\d{3}|[-+]?FZFG|BR)(?=\s|=|$)/g, (all, sp, code) => {
       const col = code === 'BR' ? '#a67c00' : /FZ(FG|RA|DZ)/.test(code) ? META.fzColor : '#d62728';   // same as the dots
       return sp + '<b style="color:' + col + '">' + code + '</b>';
     });

@@ -1,6 +1,6 @@
 # Freezing Fog & Freezing Precip Map: US & Canada
 
-**Live map: https://YOUR-USERNAME.github.io/YOUR-REPO/**
+**Live map: https://jamesfosterwx.github.io/FZFG-Map/**
 
 A live map of every ASOS/AWOS weather station in the lower 48 United States and Canada that has reported in the past hour. It highlights freezing fog, freezing rain and drizzle, confirmed ice accretion, and mist at below-freezing temperatures.
 
@@ -17,7 +17,7 @@ Switch tabs with the buttons at the top of the map. You can also link straight t
 ### Freezing fog
 | Dot | Meaning |
 |---|---|
-| 🔴 **Bold red** (bigger, dark outline) | FZFG **with ice evidence**: an ice accretion group, a Canadian ICG remark, FZDZ or FZRA |
+| 🔴 **Bold red** (bigger, dark outline) | FZFG **with ice evidence**: an ice accretion group, a Canadian ICE / ICG / FROIN remark, FZDZ or FZRA |
 | 🟣 **Magenta** | FZFG (freezing fog) |
 | 🟡 **Yellow** | FZFG reported only together with snow. This is often an automated misreport, because snow can reduce visibility the same way fog does. |
 | ⚪ **Gray** | Reporting, no FZFG |
@@ -25,7 +25,7 @@ Switch tabs with the buttons at the top of the map. You can also link straight t
 ### Freezing precip & mist
 | Dot | Meaning |
 |---|---|
-| 🔴 **Bold red** (bigger, dark outline) | **Ice confirmed**: the station's ice sensor reported accretion (US I-group) or icing (Canadian ICG), with or without FZRA/FZDZ |
+| 🔴 **Bold red** (bigger, dark outline) | **Ice confirmed**: ice accretion reported (US I-group) or icing reported in the remarks (Canadian ICE, ICG or FROIN), with or without FZRA/FZDZ |
 | 🟣 **Magenta** | FZRA or FZDZ reported, but no ice confirmed yet |
 | 🟡 **Yellow** | BR (mist) with the temperature below 32°F |
 | ⚪ **Gray** | Reporting, none of these |
@@ -38,7 +38,7 @@ A station counts in a category if **any** of its reports in the past hour qualif
 
 ## How to use the map
 - **Zoom and pan** with the mouse wheel, pinch or drag.
-- **Click a dot** to see the station's latest temperature, dewpoint, visibility and wind, plus **every METAR it sent in the past hour**. Key codes are bolded in the dot colors: ice accretion groups and ICG in red, FZFG, FZRA and FZDZ in magenta, BR in dark gold.
+- **Click a dot** to see the station's latest temperature, dewpoint, visibility and wind, plus **every METAR it sent in the past hour**. Key codes are bolded in the dot colors: ice accretion groups, ICE/ICG and FROIN in red, FZFG, FZRA and FZDZ in magenta, BR in dark gold.
 - **The list on the left** shows the stations that matter most first, with ice confirmed at the top. Each entry shows when the condition was last reported, how long ago, the codes, and any 1-hour ice accretion amount. Click a station to zoom to it.
 - **The Find box** (top right): type a station ID such as `KDSM`, `DSM` or `CYEG` and press Enter.
 - **The legend checkboxes** (bottom right) turn each category on or off. The number beside each one is how many stations are in it right now.
@@ -49,7 +49,7 @@ A station counts in a category if **any** of its reports in the past hour qualif
 ## Good to know
 - **Ice codes differ by country.**
   - **US ASOS** reports measured ice accretion as I-groups: `I1003` means 0.03 in in the past hour, and I3/I6 groups cover the past 3 and 6 hours. These come from a sensor designed for freezing rain, so light rime from fog may not register.
-  - **Canadian AWOS** reports icing as remarks: `ICG` (icing now), `ICG INTMT` (intermittent) or `ICG PAST HR` (in the past hour). These show that ice is forming but give no amount. They can be triggered by fog or mist with no precipitation.
+  - **Canadian stations** report icing as remarks with no amount. `ICE` is the current standard wording (it replaced `ICG` in 2021, though some automated stations still send `ICG`). Either can be followed by `INTMT` (intermittent) or `PAST HR` (in the past hour). Observers may also report `FROIN`, frost on the ice accretion indicator. These show that ice is forming and can be triggered by fog or mist with no precipitation. `ICE FOG`, `ICE CRYSTALS` and `ICE PELLETS` describe weather, not ice building up, so they're not counted.
 - **How ASOS reports FZFG:** visibility under 5/8 mile, temperature below 32°F and a small dewpoint spread. Heavy snow can meet those rules too, which is why FZFG with snow is shown separately in yellow.
 - **Automated stations have limits.** US ASOS can't identify freezing drizzle, so it may report it as FZRA or not at all. Canadian AWOS reports drizzle as rain. That's why FZRA and FZDZ share one color.
 - **Stations missing from the map:** if a state or province fails to download, the header lists it in red, and the next update usually fills it in.
